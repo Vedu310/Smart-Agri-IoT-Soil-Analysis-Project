@@ -1,0 +1,63 @@
+#include <SoftwareSerial.h>
+#include <ModbusMaster.h>
+
+// Pins for MAX485 to ESP8266
+#define RX_PIN D7  
+#define TX_PIN D8  
+#define DE_RE_PIN D1 
+
+SoftwareSerial swSerial(RX_PIN, TX_PIN);
+ModbusMaster node;
+
+// Toggles MAX485 between Transmit and Receive
+void preTransmission() { digitalWrite(DE_RE_PIN, HIGH); }
+void postTransmission() { digitalWrite(DE_RE_PIN, LOW); }
+
+void setup() {
+  Serial.begin(115200); // For your PC Monitor
+  swSerial.begin(4800); // SENSOR DEFAULT 
+
+  pinMode(DE_RE_PIN, OUTPUT);
+  digitalWrite(DE_RE_PIN, LOW);
+
+  // Default sensor address is 1 [cite: 68]
+  node.begin(1, swSerial);
+  node.preTransmission(preTransmission);
+  node.postTransmission(postTransmission);
+
+  Serial.println("\n--- Starting Soil Sensor Test (4800 Baud) ---");
+}
+
+void loop() {
+  uint8_t result;
+  
+  // Request 7 registers from address 0x0000 [cite: 80, 86]
+  result = node.readHoldingRegisters(0x0000, 7);
+
+  if (result == node.ku8MBSuccess) {
+    // Scaling based on manufacturer datasheet [cite: 80, 89-98]
+    float moisture = node.getResponseBuffer(0) / 10.0;
+    float temp     = node.getResponseBuffer(1) / 10.0;
+    int ec         = node.getResponseBuffer(2);
+    float ph       = node.getResponseBuffer(3) / 10.0;
+    int nitro      = node.getResponseBuffer(4);
+    int phos       = node.getResponseBuffer(5);
+    int potas      = node.getResponseBuffer(6);
+
+    Serial.println("---------------------------");
+    Serial.print("Moisture: "); Serial.print(moisture); Serial.println(" %");
+    Serial.print("Temp:     "); Serial.print(temp);     Serial.println(" C");
+    Serial.print("EC:       "); Serial.print(ec);       Serial.println(" us/cm");
+    Serial.print("pH:       "); Serial.print(ph);       Serial.println("");
+    Serial.print("Nitrogen: "); Serial.print(nitro);    Serial.println(" mg/kg");
+    Serial.print("Phospho:  "); Serial.print(phos);     Serial.println(" mg/kg");
+    Serial.print("Potass:   "); Serial.print(potas);    Serial.println(" mg/kg");
+  } else {
+    Serial.print("Modbus Error: ");
+    Serial.print(result, HEX); 
+    if(result == 0xE2) Serial.println(" (Timeout - Check A/B wires)");
+    else Serial.println("");
+  }
+
+  delay(3000); 
+}

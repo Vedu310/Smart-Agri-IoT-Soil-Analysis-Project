@@ -1,0 +1,110 @@
+#include <SoftwareSerial.h>
+#include <ModbusMaster.h>
+#include <ESP8266WiFi.h>
+#include <PubSubClient.h>
+
+// --- WiFi & MQTT Configuration ---
+const char* ssid = "Galaxy M53 5G 7248";
+const char* password = "Hare Krishna 108 : )";
+const char* mqtt_server = "broker.hivemq.com";
+const char* topic = "agriculture/soil_data/sensor1"; // Your unique single topic
+
+// --- Pin Definitions ---
+#define RX_PIN D7  
+#define TX_PIN D8  
+#define DE_RE_PIN D1 
+
+SoftwareSerial swSerial(RX_PIN, TX_PIN);
+ModbusMaster node;
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+void preTransmission() { digitalWrite(DE_RE_PIN, HIGH); }
+void postTransmission() { digitalWrite(DE_RE_PIN, LOW); }
+
+void setup_wifi() {
+  delay(10);
+  Serial.print("\nConnecting to WiFi: ");
+  Serial.println(ssid);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi Connected!");
+}
+
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Attempting MQTT connection...");
+    // Attempt to connect with a unique client ID
+    if (client.connect("ESP8266_Soil_Project_01")) {
+      Serial.println("Connected to HiveMQ Broker!");
+    } else {
+      Serial.print("failed, rc=");
+      Serial.print(client.state());
+      Serial.println(" try again in 5 seconds");
+      delay(5000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  swSerial.begin(4800); // Sensor default [cite: 69]
+
+  pinMode(DE_RE_PIN, OUTPUT);
+  digitalWrite(DE_RE_PIN, LOW);
+
+  node.begin(1, swSerial); // Default sensor address [cite: 68]
+  node.preTransmission(preTransmission);
+  node.postTransmission(postTransmission);
+
+  setup_wifi();
+  client.setServer(mqtt_server, 1883);
+}
+
+void loop() {
+  if (!client.connected()) {
+    reconnect();
+  }
+  client.loop();
+
+  uint8_t result;
+  // Request 7 registers from address 0x0000 [cite: 80, 86]
+  result = node.readHoldingRegisters(0x0000, 7);
+
+  if (result == node.ku8MBSuccess) {
+    // Scaling based on manufacturer datasheet [cite: 80, 89-98]
+    float moisture = node.getResponseBuffer(0) / 10.0;
+    float temp     = node.getResponseBuffer(1) / 10.0;
+    int ec         = node.getResponseBuffer(2);
+    float ph       = node.getResponseBuffer(3) / 10.0;
+    int nitro      = node.getResponseBuffer(4);
+    int phos       = node.getResponseBuffer(5);
+    int potas      = node.getResponseBuffer(6);
+
+    // Create a JSON string to keep data list-wise in one message
+    String payload = "{";
+    payload += "\"Moisture\":" + String(moisture) + ",";
+    payload += "\"Temp\":" + String(temp) + ",";
+    payload += "\"EC\":" + String(ec) + ",";
+    payload += "\"pH\":" + String(ph) + ",";
+    payload += "\"N\":" + String(nitro) + ",";
+    payload += "\"P\":" + String(phos) + ",";
+    payload += "\"K\":" + String(potas);
+    payload += "}";
+
+    // Publish to single topic
+    client.publish(topic, payload.c_str());
+
+    // Local Serial View
+    Serial.println("Published to HiveMQ: " + payload);
+  } else {
+    Serial.print("Modbus Error: ");
+    Serial.println(result, HEX);
+  }
+
+  delay(3000); // Wait 3 seconds between updates
+}
